@@ -6,7 +6,7 @@
 관리자 비밀번호 (위에서부터 먼저 찾은 값을 사용):
   1) .streamlit/secrets.toml 의  admin_password = "..."
   2) 환경변수 ADMIN_PASSWORD
-  3) 둘 다 없으면 자동 생성 → 터미널에 출력되고 data/admin_password.txt 에 저장
+  3) 아래 '1. 설정'의 DEFAULT_ADMIN_PASSWORD
 
 데이터는 모두 data/ 폴더에 저장됩니다. (환경변수 PORTFOLIO_DATA_DIR 로 위치 변경 가능)
 """
@@ -42,6 +42,8 @@ from streamlit import config as st_config
 # ─────────────────────────────────────────────────────────────────────────────
 # 1. 설정
 # ─────────────────────────────────────────────────────────────────────────────
+
+DEFAULT_ADMIN_PASSWORD = "admin1212"  # 이 파일을 공개 저장소에 올릴 때는 secrets.toml 로 옮기세요
 
 MAX_VIDEO_BYTES = 5 * 1024**3  # 5GB
 CHUNK_BYTES = 8 * 1024**2  # 브라우저가 한 번에 보내는 조각 크기
@@ -875,15 +877,7 @@ def admin_password() -> str:
             return str(value)
     except Exception:  # secrets.toml 이 없는 경우
         pass
-    if value := os.environ.get("ADMIN_PASSWORD"):
-        return value
-    path = DATA_DIR / "admin_password.txt"
-    with _db_lock:
-        if not path.exists():
-            path.write_text(secrets.token_urlsafe(9), encoding="utf-8")
-            path.chmod(0o600)
-            print(f"\n[관리자 비밀번호가 생성되었습니다] {path.read_text()}\n  저장 위치: {path}\n", flush=True)
-        return path.read_text(encoding="utf-8").strip()
+    return os.environ.get("ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
 
 
 def is_admin() -> bool:
@@ -1578,7 +1572,6 @@ async def startup(_app):
     if not any(st_config.is_manually_set(key) for key in DARK_THEME):
         for key, value in DARK_THEME.items():
             st_config.set_option(key, value)
-    admin_password()  # 첫 실행이면 비밀번호를 만들어 터미널에 알려준다
     yield
 
 
