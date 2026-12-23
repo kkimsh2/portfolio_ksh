@@ -54,6 +54,7 @@ VIDEO_TYPES = {
     "webm": "video/webm",
 }
 IMAGE_TYPES = ["png", "jpg", "jpeg", "webp", "bmp"]
+PROJECT_KINDS = ["3D", "2D", "디자인"]
 CUT_GROUPS = ["메인 시퀀스", "액션 보드", "오프닝", "엔딩"]
 OBJECT_KINDS = ["캐릭터", "소품", "메카닉", "탈것"]
 ENV_KINDS = ["사이버펑크", "도시 야경", "자연 / 야외", "실내"]
@@ -87,10 +88,13 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
-def new_project(title: str) -> dict:
+def new_project(title: str, category: str = "2D") -> dict:
     return {
         "id": new_id(),
         "title": title,
+        "category": category,
+        "hidden": False,
+        "cover": "",
         "subtitle": "",
         "tags": [],
         "fit": "contain",
@@ -121,7 +125,13 @@ def load_db() -> dict:
     with _db_lock:
         if not DB_PATH.exists():
             save_db(default_db())
-        return json.loads(DB_PATH.read_text(encoding="utf-8"))
+        db = json.loads(DB_PATH.read_text(encoding="utf-8"))
+    for project in db["projects"]:  # 이전 버전에서 저장한 데이터에 새 항목 채우기
+        project.setdefault("category", "2D")
+        project.setdefault("cover", "")
+        for item in (project, *project["videos"], *project["objects"]):
+            item.setdefault("hidden", False)
+    return db
 
 
 def save_db(db: dict) -> None:
@@ -142,6 +152,10 @@ def edit_db():
 
 def by_id(items: list[dict], item_id: str | None) -> dict | None:
     return next((item for item in items if item["id"] == item_id), None)
+
+
+def visible(items: list[dict]) -> list[dict]:
+    return [item for item in items if not item["hidden"]]
 
 
 def find_video(db: dict, video_id: str) -> dict | None:
@@ -304,6 +318,7 @@ def register_video(project_id: str, title: str, source: dict) -> str | None:
         "id": new_id(),
         "title": title.strip() or "새 영상",
         "note": "",
+        "hidden": False,
         "source": source,
         "markers": [],
         "cuts": [],
@@ -538,8 +553,9 @@ export default function ({ data, parentElement }) {
   data.cuts.forEach((c) => { new Image().src = c.src; });
 
   // '비디오' 탭에서 다른 영상을 고르면 플레이어 위치로 올라간다
-  if (clock.videoId && clock.videoId !== data.video_id)
+  if (clock.projectId === data.project_id && clock.videoId !== data.video_id)
     document.querySelector('.st-key-main_player')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  clock.projectId = data.project_id;
   clock.videoId = data.video_id;
 
   let last = null;
@@ -628,7 +644,6 @@ export default function ({ data, parentElement }) {
   const keepScroll = track.scrollLeft;
 
   const cards = data.cuts.map((cut, i) => {
-    if (!cut.show) return null;
     const card = make('button', 'card');
     card.type = 'button';
     const thumb = make('div', 'thumb');
@@ -642,9 +657,7 @@ export default function ({ data, parentElement }) {
     card.onclick = () => (marked && clock.el ? clock.seek(data.markers[i]) : clock.pin(i));
     return card;
   });
-  const shown = cards.filter(Boolean);
-  track.replaceChildren(...(shown.length ? shown : [make('div', 'none',
-    data.cuts.length ? '선택한 분류에 해당하는 콘티가 없습니다.' : '등록된 콘티가 없습니다.')]));
+  track.replaceChildren(...(cards.length ? cards : [make('div', 'none', '등록된 콘티가 없습니다.')]));
   track.scrollLeft = keepScroll;
 
   const marks = data.markers.map((t, i) => {
@@ -688,8 +701,8 @@ export default function ({ data, parentElement }) {
     if (index === last) return;
     last = index;
     cards.forEach((c, i) => {
-      c?.classList.toggle('on', i === index);
-      if (i === index) c?.setAttribute('aria-current', 'true'); else c?.removeAttribute('aria-current');
+      c.classList.toggle('on', i === index);
+      if (i === index) c.setAttribute('aria-current', 'true'); else c.removeAttribute('aria-current');
     });
     marks.forEach((m, i) => m.classList.toggle('on', i === index));
     const card = cards[index];
@@ -913,6 +926,17 @@ PAGE_CSS = """
 .bio { color: color-mix(in srgb, currentColor 72%, transparent); font-size: .85rem; margin-top: .8rem; }
 .st-key-main_player video { aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
 [class*="st-key-video_card"] video { aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
+[class*="st-key-project_card"] { position: relative; }
+[class*="st-key-project_card"]:hover { border-color: #ff4b4b; }
+[class*="st-key-project_card"] .cover { margin-bottom: .7rem; }
+[class*="st-key-project_card"] .cover > :first-child { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block;
+    border-radius: .4rem; background: #000; }
+[class*="st-key-project_card"] .cover .blank { background: linear-gradient(135deg, #2b3040, #14171f); }
+[class*="st-key-project_card"] b { font-size: 1rem; overflow-wrap: anywhere; }
+[class*="st-key-project_card"] p { margin: .3rem 0 0; font-size: .85rem; color: color-mix(in srgb, currentColor 72%, transparent); }
+[class*="st-key-project_card"] small { display: block; margin-top: .4rem; color: color-mix(in srgb, currentColor 72%, transparent); }
+[class*="st-key-project_card"] [data-testid="stElementContainer"] { position: static; }
+[class*="st-key-project_card"] button::after { content: ""; position: absolute; inset: 0; }
 .novideo { aspect-ratio: 16 / 9; display: grid; place-items: center; text-align: center; border-radius: .5rem;
            background: #000; color: #a3a8b8; border: 1px solid rgba(250,250,250,.14); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; }
@@ -946,16 +970,17 @@ def play(source: dict) -> None:
         st.video(source["url"])
 
 
-def sync_data(project: dict, video: dict, groups: list[str] | None = None) -> dict:
+def sync_data(project: dict, video: dict, admin: bool = False) -> dict:
     return {
+        "project_id": project["id"],
         "video_id": video["id"],
         "fit": project["fit"],
-        "admin": groups is None,  # 관리 화면에서만 '마킹 없음'을 표시
+        "admin": admin,  # 관리 화면에서만 '마킹 없음'을 표시
         "markers": video["markers"],
         "cuts": [
             {
-                "src": file_url(c["image"]), "thumb": file_url(c["thumb"]), "title": c["title"],
-                "group": c["group"], "note": c["note"], "show": groups is None or c["group"] in groups,
+                "src": file_url(c["image"]), "thumb": file_url(c["thumb"]),
+                "title": c["title"], "group": c["group"], "note": c["note"],
             }
             for c in video["cuts"]
         ],
@@ -970,9 +995,9 @@ def player_and_cut(project: dict, video: dict, data: dict) -> None:
         cut_panel(key="cut_panel_view", data=data)
 
 
-def current_video(project: dict) -> dict | None:
-    chosen = st.session_state.setdefault("video_choice", {}).get(project["id"])
-    return by_id(project["videos"], chosen) or (project["videos"][0] if project["videos"] else None)
+def current_video(project: dict, videos: list[dict]) -> dict | None:
+    chosen = st.session_state["video_choice"].get(project["id"])
+    return by_id(videos, chosen) or (videos[0] if videos else None)
 
 
 def format_time(seconds: float) -> str:
@@ -1009,8 +1034,24 @@ def text(value) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def sidebar(db: dict) -> tuple[dict | None, dict]:
+def open_project(project_id: str | None) -> None:
+    """방문자 화면 이동. 주소(?project=…)에 남겨서 새로고침과 링크 공유가 된다. None 이면 홈."""
+    if project_id:
+        st.query_params["project"] = project_id
+    else:
+        st.query_params.pop("project", None)
+
+
+def in_admin_view() -> bool:
+    return is_admin() and st.session_state.get("admin_view", True)
+
+
+def sidebar(db: dict, admin_view: bool) -> tuple[dict | None, list[str]]:
+    """(선택한 프로젝트, 오브젝트 분류 필터)를 반환. 방문자 화면에서 프로젝트가 None 이면 홈."""
     site = db["site"]
+    projects = db["projects"] if admin_view else visible(db["projects"])
+    titles = {p["id"]: p["title"] for p in projects}
+    project, kinds = None, []
     with st.sidebar:
         avatar = (
             f'<img src="{file_url(site["avatar"])}" alt="">' if site["avatar"]
@@ -1022,23 +1063,32 @@ def sidebar(db: dict) -> tuple[dict | None, dict]:
         )
         st.divider()
 
-        # 관리 화면 on/off 는 위젯을 그리기 전에 알아야 필터 노출을 정할 수 있다
-        admin_view = is_admin() and st.session_state.get("admin_view", True)
-        titles = {p["id"]: p["title"] for p in db["projects"]}
-        if titles and st.session_state.get("project_id") not in titles:
-            st.session_state["project_id"] = next(iter(titles))
-        project = None
-        if titles:
-            st.selectbox("프로젝트 (Project)", list(titles), format_func=titles.get, key="project_id")
-            project = by_id(db["projects"], st.session_state["project_id"])
-
-        filters = {"groups": None, "kinds": []}
-        if not admin_view and project:
-            st.markdown("**스토리보드 (Storyboard)**")
-            filters["groups"] = [g for g in CUT_GROUPS if st.checkbox(g, value=True, key=f"group_{g}")]
-            objects = st.pills("오브젝트 (Object)", OBJECT_KINDS, selection_mode="multi", key="f_object")
-            envs = st.pills("환경 / 배경 (Environment)", ENV_KINDS, selection_mode="multi", key="f_env")
-            filters["kinds"] = objects + envs
+        if admin_view:
+            if titles:
+                if st.session_state.get("project_id") not in titles:
+                    st.session_state["project_id"] = next(iter(titles))
+                hidden = {p["id"] for p in projects if p["hidden"]}
+                st.selectbox(
+                    "편집할 프로젝트", list(titles), key="project_id",
+                    format_func=lambda i: titles[i] + (" (숨김)" if i in hidden else ""),
+                )
+                project = by_id(projects, st.session_state["project_id"])
+        else:
+            project = by_id(projects, st.query_params.get("project"))
+            st.button(
+                "홈", icon=":material/home:", width="stretch", key="go_home",
+                type="secondary" if project else "primary", on_click=open_project, args=(None,),
+            )
+            if project:
+                st.session_state["visitor_project"] = project["id"]
+                st.selectbox(
+                    "프로젝트 (Project)", list(titles), format_func=titles.get, key="visitor_project",
+                    on_change=lambda: open_project(st.session_state["visitor_project"]),
+                )
+            if project or st.session_state.get("home_view") == HOME_VIEWS[1]:
+                objects = st.pills("오브젝트 (Object)", OBJECT_KINDS, selection_mode="multi", key="f_object")
+                envs = st.pills("환경 / 배경 (Environment)", ENV_KINDS, selection_mode="multi", key="f_env")
+                kinds = objects + envs
 
         st.divider()
         if is_admin():
@@ -1056,7 +1106,7 @@ def sidebar(db: dict) -> tuple[dict | None, dict]:
                         st.rerun()
                     time.sleep(1)  # 무차별 대입 늦추기
                     st.error("비밀번호가 맞지 않습니다.")
-    return project, filters
+    return project, kinds
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1068,31 +1118,102 @@ def choose_video(project_id: str, video_id: str) -> None:
     st.session_state["video_choice"][project_id] = video_id
 
 
-def visitor_page(project: dict | None, filters: dict) -> None:
-    if project is None:
-        st.info("아직 공개된 프로젝트가 없습니다.")
+HOME_VIEWS = ["프로젝트", "오브젝트"]
+
+
+def project_cover(project: dict) -> str:
+    """대표 이미지 → 첫 콘티 → 첫 오브젝트 순으로 카드 그림을 정한다."""
+    if project["cover"]:
+        return project["cover"]
+    pictures = [c for v in visible(project["videos"]) for c in v["cuts"]] + visible(project["objects"])
+    return pictures[0]["thumb"] if pictures else ""
+
+
+def project_cards(projects: list[dict]) -> None:
+    for row in range(0, len(projects), 3):
+        for column, project in zip(st.columns(3), projects[row : row + 3]):
+            with column, st.container(border=True, key=f"project_card_{project['id']}"):
+                cover = project_cover(project)
+                picture = f'<img src="{file_url(cover)}" alt="" loading="lazy">' if cover else '<div class="blank"></div>'
+                subtitle = f'<p>{esc(project["subtitle"])}</p>' if project["subtitle"] else ""
+                st.html(
+                    f'<div class="cover">{picture}</div>'
+                    f'<b>{esc(project["title"])}</b>{subtitle}'
+                    f'<small>영상 {len(visible(project["videos"]))} · 오브젝트 {len(visible(project["objects"]))}</small>'
+                )
+                st.button(
+                    "프로젝트 보기", key=f"open_{project['id']}", width="stretch",
+                    on_click=open_project, args=(project["id"],),
+                )
+
+
+def object_cards(objects: list[dict], sources: dict[str, str] | None = None) -> None:
+    """sources: {오브젝트 id: 프로젝트 제목} 을 주면 카드에 출처를 함께 표시"""
+    st.html('<div class="cards">' + "".join(
+        f'<a href="{file_url(o["image"])}" target="_blank"><img src="{file_url(o["thumb"])}" alt="{esc(o["title"])}" loading="lazy">'
+        f'<div><b>{esc(o["title"])}</b><small>{esc(o["kind"])}</small>'
+        + (f'<p>{esc(sources[o["id"]])}</p>' if sources else "")
+        + (f'<p>{esc(o["note"])}</p>' if o["note"] else "") + "</div></a>"
+        for o in objects
+    ) + "</div>")
+
+
+def home_page(db: dict, kinds: list[str]) -> None:
+    projects = visible(db["projects"])
+    st.subheader("대시보드", anchor=False)
+    st.session_state.setdefault("home_view", HOME_VIEWS[0])
+    view = st.segmented_control(
+        "보기", HOME_VIEWS, key="home_view", label_visibility="collapsed", required=True, width="stretch"
+    )
+
+    if view == HOME_VIEWS[0]:
+        counts = {kind: sum(p["category"] == kind for p in projects) for kind in PROJECT_KINDS}
+        st.session_state.setdefault("home_kind", "전체")
+        chosen = st.pills(
+            "프로젝트 분류", ["전체", *PROJECT_KINDS], key="home_kind", label_visibility="collapsed", required=True,
+            format_func=lambda k: f"{k} {len(projects) if k == '전체' else counts[k]}",
+        )
+        if not projects:
+            st.info("아직 공개된 프로젝트가 없습니다.")
+        elif chosen != "전체" and not counts[chosen]:
+            st.caption(f"{chosen} 프로젝트가 없습니다.")
+        for kind in PROJECT_KINDS:
+            group = [p for p in projects if p["category"] == kind]
+            if group and chosen in ("전체", kind):
+                st.markdown(f"##### {kind}")
+                project_cards(group)
         return
+
+    everything = [(o, p["title"]) for p in projects for o in visible(p["objects"])]
+    shown = [(o, title) for o, title in everything if not kinds or o["kind"] in kinds]
+    if shown:
+        object_cards([o for o, _ in shown], {o["id"]: title for o, title in shown})
+    else:
+        st.caption("선택한 분류에 해당하는 오브젝트가 없습니다." if everything else "등록된 오브젝트가 없습니다.")
+
+
+def visitor_page(project: dict, kinds: list[str]) -> None:
+    videos, all_objects = visible(project["videos"]), visible(project["objects"])
     st.subheader(project["title"], anchor=False)
     if project["subtitle"]:
         st.caption(project["subtitle"])
-    if project["tags"]:
-        st.html('<div class="tags">' + "".join(f"<span>{esc(t)}</span>" for t in project["tags"]) + "</div>")
+    st.html('<div class="tags">' + "".join(f"<span>{esc(t)}</span>" for t in [project["category"], *project["tags"]]) + "</div>")
 
-    video = current_video(project)
+    video = current_video(project, videos)
     if video:
-        data = sync_data(project, video, filters["groups"])
+        data = sync_data(project, video)
         player_and_cut(project, video, data)
         cut_strip(key="cut_strip_view", data=data)
     else:
-        st.html('<div class="novideo">아직 등록된 영상이 없습니다.<br>관리자로 로그인해 영상을 올려 주세요.</div>')
+        st.html('<div class="novideo">아직 공개된 영상이 없습니다.</div>')
 
     video_tab, object_tab, info_tab = st.tabs(["비디오 (Video)", "오브젝트 (Objects)", "추가정보 (Info)"])
 
     with video_tab:
-        if not project["videos"]:
+        if not videos:
             st.caption("등록된 비디오가 없습니다.")
-        for row in range(0, len(project["videos"]), 3):
-            for column, item in zip(st.columns(3), project["videos"][row : row + 3]):
+        for row in range(0, len(videos), 3):
+            for column, item in zip(st.columns(3), videos[row : row + 3]):
                 with column, st.container(border=True, key=f"video_card_{item['id']}"):
                     play(item["source"])
                     st.markdown(f"**{md_escape(item['title'])}**")
@@ -1106,17 +1227,11 @@ def visitor_page(project: dict | None, filters: dict) -> None:
                     )
 
     with object_tab:
-        kinds = filters["kinds"]
-        objects = [o for o in project["objects"] if not kinds or o["kind"] in kinds]
+        objects = [o for o in all_objects if not kinds or o["kind"] in kinds]
         if objects:
-            st.html('<div class="cards">' + "".join(
-                f'<a href="{file_url(o["image"])}" target="_blank"><img src="{file_url(o["thumb"])}" alt="{esc(o["title"])}" loading="lazy">'
-                f'<div><b>{esc(o["title"])}</b><small>{esc(o["kind"])}</small>'
-                + (f'<p>{esc(o["note"])}</p>' if o["note"] else "") + "</div></a>"
-                for o in objects
-            ) + "</div>")
+            object_cards(objects)
         else:
-            st.caption("선택한 분류에 해당하는 오브젝트가 없습니다." if project["objects"] else "등록된 오브젝트가 없습니다.")
+            st.caption("선택한 분류에 해당하는 오브젝트가 없습니다." if all_objects else "등록된 오브젝트가 없습니다.")
 
     with info_tab:
         if project["info_rows"]:
@@ -1146,10 +1261,13 @@ def admin_page(db: dict, project: dict | None) -> None:
         st.info("프로젝트를 먼저 만들어 주세요.")
         admin_project(db, None)
         return
+    st.session_state.setdefault("admin_tab", ADMIN_TABS[0])
     tab = st.segmented_control(
-        "관리 메뉴", ADMIN_TABS, default=ADMIN_TABS[0], key="admin_tab", label_visibility="collapsed", required=True
+        "관리 메뉴", ADMIN_TABS, key="admin_tab", label_visibility="collapsed", required=True
     )
     st.caption(f"편집 중인 프로젝트: {md_escape(project['title'])}")
+    if project["hidden"]:
+        st.info("이 프로젝트는 숨김 상태라 방문자에게 보이지 않습니다. '프로젝트 · 프로필'에서 바꿀 수 있습니다.")
     if tab == "영상 업로드":
         admin_videos(project)
     elif tab == "마킹 · 콘티":
@@ -1160,6 +1278,19 @@ def admin_page(db: dict, project: dict | None) -> None:
         admin_info(project)
     else:
         admin_project(db, project)
+
+
+def visibility_toggle(item: dict, find) -> None:
+    """누르는 즉시 저장되는 보이기/숨기기 스위치. find(db) 는 저장할 대상을 찾는 함수."""
+    key = f"show_{item['id']}"
+    st.session_state[key] = not item["hidden"]
+
+    def save() -> None:
+        with edit_db() as db:
+            if target := find(db):
+                target["hidden"] = not st.session_state[key]
+
+    st.toggle("보이기", key=key, on_change=save, help="끄면 방문자 화면에서 숨겨집니다. 내용은 지워지지 않습니다.")
 
 
 # ── 영상 업로드 ──────────────────────────────────────────────────────────────
@@ -1271,6 +1402,7 @@ def admin_videos(project: dict) -> None:
                 kind = {"file": "저장된 파일", "url": "외부 주소", "youtube": "YouTube"}[source["kind"]]
                 size = f" · {source['size'] / 1024**2:,.1f}MB" if source.get("size") else ""
                 st.caption(f"{kind}{size} · 마킹 {len(video['markers'])}개 · 콘티 {len(video['cuts'])}개")
+                visibility_toggle(video, lambda db, video_id=video["id"]: find_video(db, video_id))
                 with st.container(horizontal=True):
                     if index and st.button("대표 영상으로", key=f"first_{video['id']}", help="방문자에게 가장 먼저 보입니다."):
                         with edit_db() as db:
@@ -1314,14 +1446,14 @@ def admin_sync(project: dict) -> None:
     titles = {v["id"]: v["title"] for v in project["videos"]}
     ids = list(titles)
     video_id = st.selectbox(
-        "영상", ids, index=ids.index(current_video(project)["id"]), format_func=titles.get,
+        "영상", ids, index=ids.index(current_video(project, project["videos"])["id"]), format_func=titles.get,
         key=f"sync_video_{project['id']}_{fingerprint(ids)}",
     )
     choose_video(project["id"], video_id)
     st.session_state["marking_video"] = video_id
     video = by_id(project["videos"], video_id)
 
-    data = sync_data(project, video)
+    data = sync_data(project, video, admin=True)
     player_and_cut(project, video, data)
     mark_bar(key="mark_bar", on_mark_change=on_mark)
     cut_strip(key="cut_strip_view", data=data)
@@ -1367,11 +1499,14 @@ def admin_markers(video: dict) -> None:
                 st.rerun()
 
 
-def image_table(items: list[dict], key: str, kind_field: str, kinds: list[str]) -> list[dict] | None:
+def image_table(
+    items: list[dict], key: str, kind_field: str, kinds: list[str], can_hide: bool = False
+) -> list[dict] | None:
     """콘티/오브젝트 공용 편집 표. 저장을 누르면 정리된 목록, 아니면 None."""
     frame = pd.DataFrame({
         "순서": range(1, len(items) + 1),
         "삭제": False,
+        "보이기": [not i.get("hidden", False) for i in items],
         "이미지": [file_url(i["thumb"]) for i in items],
         "제목": [i["title"] for i in items],
         "분류": [i[kind_field] for i in items],
@@ -1380,6 +1515,7 @@ def image_table(items: list[dict], key: str, kind_field: str, kinds: list[str]) 
     with st.form(key, border=False):
         edited = st.data_editor(
             frame, hide_index=True, row_height=64, width="stretch", key=f"{key}_{fingerprint(items)}",
+            column_order=[c for c in frame.columns if can_hide or c != "보이기"],
             column_config={
                 "순서": st.column_config.NumberColumn(width=60, min_value=0, step=0.1, format="%g", required=True, help="숫자를 바꾸면 그 순서로 정렬됩니다. 2번 앞에 넣으려면 1.5를 입력하세요."),
                 "이미지": st.column_config.ImageColumn(width=110),
@@ -1387,6 +1523,7 @@ def image_table(items: list[dict], key: str, kind_field: str, kinds: list[str]) 
                 "분류": st.column_config.SelectboxColumn(options=kinds, required=True, width=110),
                 "설명": st.column_config.TextColumn(width="medium"),
                 "삭제": st.column_config.CheckboxColumn(width=60),
+                "보이기": st.column_config.CheckboxColumn(width=70, help="끄면 방문자 화면에서 숨겨집니다."),
             },
         )
         if not st.form_submit_button("변경 내용 저장"):
@@ -1396,7 +1533,10 @@ def image_table(items: list[dict], key: str, kind_field: str, kinds: list[str]) 
         if row["삭제"]:
             continue
         item = by_id(items, item_id)
-        result.append({**item, "title": text(row["제목"]), kind_field: row["분류"], "note": text(row["설명"])})
+        changed = {**item, "title": text(row["제목"]), kind_field: row["분류"], "note": text(row["설명"])}
+        if can_hide:
+            changed["hidden"] = not row["보이기"]
+        result.append(changed)
     return result
 
 
@@ -1443,13 +1583,13 @@ def admin_objects(project: dict) -> None:
         if st.form_submit_button("오브젝트 추가", type="primary") and uploads:
             saved, failed = store_images(uploads)
             with edit_db() as db:
-                by_id(db["projects"], project["id"])["objects"] += [{**i, "kind": kind, "note": ""} for i in saved]
+                by_id(db["projects"], project["id"])["objects"] += [{**i, "kind": kind, "note": "", "hidden": False} for i in saved]
             report_failed(failed)
             st.rerun()
     if not project["objects"]:
         st.caption("등록된 오브젝트가 없습니다.")
         return
-    result = image_table(project["objects"], f"objects_{project['id']}", "kind", kinds)
+    result = image_table(project["objects"], f"objects_{project['id']}", "kind", kinds, can_hide=True)
     if result is not None:
         with edit_db() as db:
             by_id(db["projects"], project["id"])["objects"] = result
@@ -1476,15 +1616,36 @@ def admin_info(project: dict) -> None:
             st.rerun()
 
 
+def replace_picture(upload, current: str) -> str:
+    """대표 이미지·프로필 사진처럼 한 장만 쓰는 그림 교체. 새 파일이 없거나 잘못되면 그대로 둔다."""
+    if not upload:
+        return current
+    saved, failed = store_images([upload])
+    report_failed(failed)
+    if not saved:
+        return current
+    delete_files(saved[0]["image"], current)
+    return saved[0]["thumb"]
+
+
 def go_to_project(project_id: str) -> None:
     st.session_state["next_project_id"] = project_id  # 다음 실행에서 선택 상자에 반영
 
 
 def admin_project(db: dict, project: dict | None) -> None:
+    if db["projects"]:
+        with st.container(border=True):
+            st.markdown("##### 프로젝트 보이기 / 숨기기")
+            for item in db["projects"]:
+                left, right = st.columns([4, 1], vertical_alignment="center")
+                left.markdown(f"{md_escape(item['title'])} :gray[· {item['category']}]")
+                with right:
+                    visibility_toggle(item, lambda db, project_id=item["id"]: by_id(db["projects"], project_id))
     if project:
         with st.form(f"project_{project['id']}"):
             st.markdown("##### 현재 프로젝트")
             title = st.text_input("제목", project["title"])
+            category = st.radio("분류", PROJECT_KINDS, index=PROJECT_KINDS.index(project["category"]), horizontal=True)
             subtitle = st.text_input("부제", project["subtitle"])
             tags = st.text_input("태그 (쉼표로 구분)", ", ".join(project["tags"]))
             fit = st.radio(
@@ -1492,10 +1653,13 @@ def admin_project(db: dict, project: dict | None) -> None:
                 format_func={"contain": "전체 보이기 (남는 곳은 검은 여백)", "cover": "꽉 채우기 (가장자리 잘림)"}.get,
                 help="어느 쪽이든 콘티의 표시 크기는 모두 같습니다.",
             )
+            cover_file = st.file_uploader("대표 이미지 (홈 화면 카드에 표시, 없으면 첫 콘티를 사용)", type=IMAGE_TYPES)
             if st.form_submit_button("프로젝트 저장", type="primary"):
+                cover = replace_picture(cover_file, project["cover"])
                 with edit_db() as fresh:
                     by_id(fresh["projects"], project["id"]).update(
                         title=title.strip() or project["title"], subtitle=subtitle.strip(), fit=fit,
+                        category=category, cover=cover,
                         tags=[t.strip() for t in tags.split(",") if t.strip()],
                     )
                 st.rerun()
@@ -1504,8 +1668,9 @@ def admin_project(db: dict, project: dict | None) -> None:
     with left, st.form("new_project", clear_on_submit=True):
         st.markdown("##### 새 프로젝트")
         title = st.text_input("제목")
+        category = st.radio("분류", PROJECT_KINDS, horizontal=True)
         if st.form_submit_button("만들기") and title.strip():
-            created = new_project(title.strip())
+            created = new_project(title.strip(), category)
             with edit_db() as fresh:
                 fresh["projects"].append(created)
             go_to_project(created["id"])
@@ -1522,6 +1687,7 @@ def admin_project(db: dict, project: dict | None) -> None:
                     for video in project["videos"]:
                         delete_video_files(video)
                     commit_table(project["objects"], [])
+                    delete_files(project["cover"])
                     st.rerun()
 
     site = db["site"]
@@ -1533,13 +1699,7 @@ def admin_project(db: dict, project: dict | None) -> None:
         bio = st.text_input("소개", site["bio"])
         avatar = st.file_uploader("프로필 사진", type=IMAGE_TYPES)
         if st.form_submit_button("프로필 저장", type="primary"):
-            thumb = site["avatar"]
-            if avatar:
-                saved, failed = store_images([avatar])
-                report_failed(failed)
-                if saved:
-                    delete_files(saved[0]["image"], site["avatar"])
-                    thumb = saved[0]["thumb"]
+            thumb = replace_picture(avatar, site["avatar"])
             with edit_db() as fresh:
                 fresh["site"].update(title=site_title.strip(), name=name.strip(), role=role.strip(), bio=bio.strip(), avatar=thumb)
             st.rerun()
@@ -1557,13 +1717,19 @@ def main() -> None:
     if "next_project_id" in st.session_state:
         st.session_state["project_id"] = st.session_state.pop("next_project_id")
 
-    project, filters = sidebar(db)
-    admin_view = is_admin() and st.session_state.get("admin_view", True)
+    for key in ("project_id", "admin_tab", "home_view", "home_kind"):
+        if key in st.session_state:  # 화면을 오가도 선택이 초기화되지 않게 유지
+            st.session_state[key] = st.session_state[key]
+
+    admin_view = in_admin_view()
+    project, kinds = sidebar(db, admin_view)
     topbar(db["site"], admin_view)
     if admin_view:
         admin_page(db, project)
+    elif project:
+        visitor_page(project, kinds)
     else:
-        visitor_page(project, filters)
+        home_page(db, kinds)
 
 
 @asynccontextmanager
